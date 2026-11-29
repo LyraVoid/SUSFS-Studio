@@ -42,6 +42,7 @@ const operationStatuses = [
 ] as const satisfies readonly OperationPlanStatus[];
 const operationReasons: Record<string, string> = {
   CAPABILITY_VERIFIED: "operationReasonVerified",
+  AVC_ABI_UNCONFIRMED: "operationReasonAvcUnconfirmed",
   ABI_NOT_AUDITED: "operationReasonAbiUnaudited",
   PROC_EXTENSION_REQUIRED: "operationReasonProcMissing",
   CAPABILITY_UNREPORTED: "operationReasonUnreported",

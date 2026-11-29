@@ -67,11 +67,6 @@ export function CapabilityPage({
   t: Translate;
 }) {
   const overview = route === "/rules/overview";
-  const lkm =
-    (!demo || workflow) &&
-    !stale &&
-    status.kind === "active" &&
-    status.provider.implementation === "lkm";
   const provider =
     !stale && status.kind === "active" ? status.provider : undefined;
   const chrome = useRef<HTMLDivElement>(null);
@@ -230,7 +225,13 @@ export function CapabilityPage({
               />
             )}
             {route === "/rules/extensions" && (
-              <LkmArchive state={archive} lkm={lkm} t={t} />
+              <LkmArchive
+                state={archive}
+                capabilities={
+                  !demo || workflow ? provider?.capabilities : undefined
+                }
+                t={t}
+              />
             )}
           </RuleArchive>
         </div>

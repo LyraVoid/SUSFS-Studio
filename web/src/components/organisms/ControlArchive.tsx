@@ -733,11 +733,11 @@ const extensionGroups = {
 
 export function LkmArchive({
   state,
-  lkm,
+  capabilities,
   t,
 }: {
   state: State;
-  lkm: boolean;
+  capabilities?: Provider["capabilities"];
   t: Translate;
 }) {
   const [dialog, setDialog] = useState<{
@@ -755,7 +755,9 @@ export function LkmArchive({
     archive?.schema === "2" && object(archive.value.lkm)
       ? archive.value.lkm
       : {};
-  const disabled = !lkm || !state.canEdit || archive?.schema !== "2";
+  const disabled = !state.canEdit || archive?.schema !== "2";
+  const available = (key: keyof typeof extensionGroups) =>
+    capabilities?.[key] === "available";
   const close = () => setDialog(undefined);
   const open = (
     key: keyof typeof extensionGroups,
@@ -767,7 +769,7 @@ export function LkmArchive({
     setDialog({ key, entries, before: settings[key], index });
   };
   const commit = () => {
-    if (!dialog || disabled) return;
+    if (!dialog || disabled || !available(dialog.key)) return;
     const { key, index, entries, removing, before } = dialog;
     const after =
       index === undefined
@@ -781,14 +783,14 @@ export function LkmArchive({
   const group = dialog ? extensionGroups[dialog.key] : undefined;
   const entry =
     dialog?.index === undefined ? undefined : dialog.entries[dialog.index];
-  if (!lkm) {
+  if (!available("hiddenModules") && !available("mountPrefixes")) {
     return (
       <section className={styles.category} aria-label={t("extensions")}>
         <SegmentedSection title={t("extensions")}>
           <SettingsRow
             icon="notice"
             title={t("controlExtensionsUnavailable")}
-            detail={t("controlNeedsLkm")}
+            detail={t("controlNeedsProc")}
             dataAvailability="unavailable"
           />
         </SegmentedSection>
@@ -803,6 +805,7 @@ export function LkmArchive({
       )}
       {Object.entries(extensionGroups).map(([key, { title, hint }]) => {
         const groupKey = key as keyof typeof extensionGroups;
+        const disabledGroup = disabled || !available(groupKey);
         const entries = Array.isArray(settings[key])
           ? (settings[key] as string[])
           : [];
@@ -811,8 +814,8 @@ export function LkmArchive({
             <SettingsRow
               icon="add"
               title={t("controlAddEntry", { label: t(title) })}
-              detail={t(hint)}
-              disabled={disabled}
+              detail={t(available(groupKey) ? hint : "controlNeedsProc")}
+              disabled={disabledGroup}
               action={() => open(groupKey, entries)}
             />
             {entries.map((entry, index) => (
@@ -821,10 +824,10 @@ export function LkmArchive({
                 icon="extensions"
                 title={entry}
                 detail={t(title)}
-                disabled={disabled}
+                disabled={disabledGroup}
                 action={() => open(groupKey, entries, index)}
                 endAction={
-                  !disabled && (
+                  !disabledGroup && (
                     <Button
                       variant="subtle"
                       color="danger"
@@ -884,7 +887,7 @@ export function LkmArchive({
                   label={t(group.title)}
                   description={t(group.hint)}
                   value={value}
-                  readOnly={disabled}
+                  readOnly={disabled || !available(dialog.key)}
                   error={invalid ? t("controlInvalidEntry") : undefined}
                   onChange={(e) => {
                     setValue(e.currentTarget.value);
@@ -903,7 +906,7 @@ export function LkmArchive({
                   <Button
                     variant="subtle"
                     color="danger"
-                    disabled={disabled}
+                    disabled={disabled || !available(dialog.key)}
                     onClick={() => {
                       setInvalid(false);
                       setDialog({ ...dialog, removing: true });
@@ -915,7 +918,11 @@ export function LkmArchive({
                 <Button
                   type="submit"
                   variant="subtle"
-                  disabled={disabled || (!dialog.removing && !value)}
+                  disabled={
+                    disabled ||
+                    !available(dialog.key) ||
+                    (!dialog.removing && !value)
+                  }
                 >
                   {t(dialog.removing ? "ruleDelete" : "ruleDraftApply")}
                 </Button>

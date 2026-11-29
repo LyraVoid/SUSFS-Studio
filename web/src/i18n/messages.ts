@@ -115,6 +115,7 @@ export const zh = {
     "确认后，Studio 将按计划逐项写入 Provider。每项写入前先保存预写日志；未知结果禁止自动重试。",
   operationConfirmApply: "确认应用计划",
   operationReasonVerified: "能力与所需 ABI 已确认",
+  operationReasonAvcUnconfirmed: "AVC 控制能力未确认；应用时检查内核回执。",
   operationReasonAbiUnaudited: "该 Provider 尚未提供 Priority UID 过滤后端",
   operationReasonProviderIdentity: "Provider 实现类型未知，不能选择写入协议",
   operationReasonProcMissing: "Provider 未提供可用的所需 proc 扩展",
@@ -476,7 +477,7 @@ export const zh = {
   controlAddEntry: "添加：{label}",
   controlRemoveEntry: "移除：{entry}",
   controlExtensionsUnavailable: "扩展不可用",
-  controlNeedsLkm: "隐藏模块和挂载路径前缀仅在受支持的 LKM Provider 下显示。",
+  controlNeedsProc: "此扩展需要对应的可写 proc 控制节点。",
   controlOverview: "设备应用",
   controlOwnerUnknown: "未验证 Studio 拥有设备配置的写入权限。",
   controlApplyBlocked: "当前没有可授权 Studio 写入的已验证接口。",
@@ -651,6 +652,8 @@ export const en = {
     "After confirmation, Studio writes each planned item through the provider. A write-ahead record is persisted before each mutation; unknown outcomes are never retried automatically.",
   operationConfirmApply: "Confirm plan application",
   operationReasonVerified: "Capability and required ABI verified",
+  operationReasonAvcUnconfirmed:
+    "AVC control is unconfirmed; applying checks the kernel response.",
   operationReasonAbiUnaudited:
     "This Provider does not expose a Priority UID filter backend",
   operationReasonProviderIdentity:
@@ -1074,8 +1077,7 @@ export const en = {
   controlAddEntry: "Add: {label}",
   controlRemoveEntry: "Remove: {entry}",
   controlExtensionsUnavailable: "Extensions unavailable",
-  controlNeedsLkm:
-    "Hidden modules and mount prefixes appear only with a supported LKM provider.",
+  controlNeedsProc: "This extension requires its writable proc control.",
   controlOverview: "Device application",
   controlOwnerUnknown:
     "Studio has no verified write authorization for the device configuration.",

@@ -3,6 +3,16 @@
 All notable changes to SUSFS Studio are documented here. The project follows
 semantic versioning for released module versions.
 
+## [1.1.0] - 2026-11-29
+
+- Enable Priority UID filtering and the protected-app picker whenever the
+  provider reports the matching ABI, including compatible LKM providers.
+- Use the same verified Redirect UID schemes (0–4) for capability reporting,
+  planning, and application.
+- Select writable proc controls by availability. Dynamic kstat full clone
+  requires its dedicated control; AVC without proc remains unconfirmed until an
+  explicit apply receives a kernel response.
+
 ## [1.0.0] - 2026-11-20
 
 First stable release.

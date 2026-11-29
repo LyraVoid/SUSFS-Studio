@@ -325,7 +325,9 @@ test("imports only after confirmation and edits Schema 2 settings and extensions
   context,
   page,
 }) => {
-  const session = await host(context);
+  const session = await host(context, undefined, true, {
+    capabilities: { hiddenModules: "available", mountPrefixes: "available" },
+  });
   await page.setViewportSize({ width: 360, height: 800 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/#/rules/overview");

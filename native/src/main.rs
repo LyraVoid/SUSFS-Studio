@@ -175,8 +175,6 @@ fn refine_provider(provider: &mut Provider, proc_nodes: Vec<String>) {
     let proc = |node: &str| provider.proc_nodes.iter().any(|value| value == node);
     let kstat = provider.capabilities.get("kstat") == Some(&"available");
     let redirect = provider.capabilities.get("redirect") == Some(&"available");
-    let lkm = provider.implementation == "lkm";
-    let builtin = provider.implementation == "builtin";
     if kstat {
         provider.static_kstat_fields = vec![
             "ino",
@@ -194,20 +192,13 @@ fn refine_provider(provider: &mut Provider, proc_nodes: Vec<String>) {
         ];
     }
     if redirect {
-        provider.redirect_uid_schemes = if lkm {
-            vec![0, 1, 2, 3, 4]
-        } else if builtin {
-            vec![0, 1, 2]
-        } else {
-            Vec::new()
-        };
+        provider.redirect_uid_schemes = vec![0, 1, 2, 3, 4];
     }
     for (key, available) in [
-        ("avcSpoof", (lkm && proc("susfs_avc_spoof")) || builtin),
-        ("fullClone", kstat && (builtin || proc("susfs_kstat"))),
+        ("fullClone", kstat && proc("susfs_kstat")),
         ("staticKstat", kstat),
-        ("hiddenModules", lkm && proc("susfs_hide_modules")),
-        ("mountPrefixes", lkm && proc("susfs_hide_mounts")),
+        ("hiddenModules", proc("susfs_hide_modules")),
+        ("mountPrefixes", proc("susfs_hide_mounts")),
     ] {
         provider.capabilities.insert(
             key,
@@ -218,16 +209,14 @@ fn refine_provider(provider: &mut Provider, proc_nodes: Vec<String>) {
             },
         );
     }
-    if lkm
-        && provider
-            .features
-            .iter()
-            .any(|feature| feature == "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER")
-    {
-        provider
-            .capabilities
-            .insert("priorityUidFilter", "unavailable");
-    }
+    provider.capabilities.insert(
+        "avcSpoof",
+        if proc("susfs_avc_spoof") {
+            "available"
+        } else {
+            "unknown"
+        },
+    );
 }
 
 #[derive(Serialize)]
@@ -787,8 +776,7 @@ fn main() {
         Some("apps") => {
             let status = status();
             let allowed = matches!(&status, Status::Active { provider }
-                if provider.implementation == "builtin"
-                    && provider.capabilities.get("priorityUidFilter") == Some(&"available"));
+                if provider.capabilities.get("priorityUidFilter") == Some(&"available"));
             if !allowed {
                 serde_json::to_string(&response(
                     "apps",
@@ -1081,7 +1069,7 @@ mod tests {
         assert_eq!(provider.capabilities["paths"], "available");
         assert_eq!(provider.capabilities["fullClone"], "available");
         assert_eq!(provider.capabilities["staticKstat"], "available");
-        assert_eq!(provider.capabilities["priorityUidFilter"], "unavailable");
+        assert_eq!(provider.capabilities["priorityUidFilter"], "available");
         assert_eq!(provider.redirect_uid_schemes, vec![0, 1, 2, 3, 4]);
 
         let builtin = classify(
@@ -1097,11 +1085,11 @@ mod tests {
         };
         assert!(!provider.audited);
         refine_provider(&mut provider, Vec::new());
-        assert_eq!(provider.capabilities["avcSpoof"], "available");
-        assert_eq!(provider.capabilities["fullClone"], "available");
+        assert_eq!(provider.capabilities["avcSpoof"], "unknown");
+        assert_eq!(provider.capabilities["fullClone"], "unavailable");
         assert_eq!(provider.capabilities["staticKstat"], "available");
         assert_eq!(provider.capabilities["priorityUidFilter"], "available");
-        assert_eq!(provider.redirect_uid_schemes, vec![0, 1, 2]);
+        assert_eq!(provider.redirect_uid_schemes, vec![0, 1, 2, 3, 4]);
     }
 
     #[test]

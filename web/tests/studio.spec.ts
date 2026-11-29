@@ -1066,7 +1066,7 @@ test("a non-LKM sample keeps extension edits blocked with a reason", async ({
     .click();
   await expect(page.getByText("扩展不可用", { exact: true })).toBeVisible();
   await expect(
-    page.getByText("隐藏模块和挂载路径前缀仅在受支持的 LKM Provider 下显示。"),
+    page.getByText("此扩展需要对应的可写 proc 控制节点。"),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "添加：隐藏模块名" }),

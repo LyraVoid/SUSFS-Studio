@@ -226,41 +226,30 @@ fn capability(
             .any(|candidate| candidate == node)
     };
     match action {
-        DeviceAction::RemovePath { .. }
-            if provider.implementation == "lkm" && !proc("susfs_path") =>
-        {
+        DeviceAction::RemovePath { .. } if !proc("susfs_path") => {
             return Err("PROC_EXTENSION_REQUIRED".to_owned());
         }
-        DeviceAction::RemoveMap { .. }
-            if provider.implementation == "lkm" && !proc("susfs_map") =>
-        {
+        DeviceAction::RemoveMap { .. } if !proc("susfs_map") => {
             return Err("PROC_EXTENSION_REQUIRED".to_owned());
         }
-        DeviceAction::RemoveRedirect { .. }
-            if provider.implementation == "lkm" && !proc("susfs_open_redirect") =>
-        {
+        DeviceAction::RemoveRedirect { .. } if !proc("susfs_open_redirect") => {
             return Err("PROC_EXTENSION_REQUIRED".to_owned());
         }
-        DeviceAction::RemoveKstat { .. }
-            if provider.implementation == "lkm" && !proc("susfs_kstat") =>
-        {
+        DeviceAction::RemoveKstat { .. } if !proc("susfs_kstat") => {
             return Err("PROC_EXTENSION_REQUIRED".to_owned());
         }
-        DeviceAction::UpdateKstat {
+        DeviceAction::AddKstat {
             full_clone: true, ..
-        } if provider.implementation == "lkm" && !proc("susfs_kstat") => {
-            return Err("PROC_EXTENSION_REQUIRED".to_owned());
         }
-        DeviceAction::ToggleAvcSpoof(_)
-            if provider.implementation == "lkm" && !proc("susfs_avc_spoof") =>
-        {
+        | DeviceAction::UpdateKstat {
+            full_clone: true, ..
+        } if !proc("susfs_kstat") => {
             return Err("PROC_EXTENSION_REQUIRED".to_owned());
         }
         DeviceAction::AddRedirect { uid_scheme, .. }
-            if !provider.redirect_uid_schemes.is_empty()
-                && !provider
-                    .redirect_uid_schemes
-                    .contains(&u32::from(*uid_scheme)) =>
+            if !provider
+                .redirect_uid_schemes
+                .contains(&u32::from(*uid_scheme)) =>
         {
             return Err("UID_SCHEME_UNSUPPORTED".to_owned());
         }
@@ -273,9 +262,6 @@ fn capability(
             if !proc("susfs_hide_mounts") =>
         {
             return Err("PROC_EXTENSION_REQUIRED".to_owned());
-        }
-        DeviceAction::SetPriorityUidFilter(_) if provider.implementation != "builtin" => {
-            return Err("ABI_NOT_AUDITED".to_owned());
         }
         _ => {}
     }
@@ -309,15 +295,15 @@ fn push_operation(
     action: DeviceAction,
     provider: &ProviderSnapshot,
 ) {
-    let builtin_remove = provider.implementation == "builtin"
-        && matches!(
-            action,
-            DeviceAction::RemovePath { .. }
-                | DeviceAction::RemoveMap { .. }
-                | DeviceAction::RemoveRedirect { .. }
-                | DeviceAction::RemoveKstat { .. }
-        );
-    let (eligibility, reason) = if builtin_remove {
+    let qualification = capability(provider, &action, marker);
+    let removal_needs_reboot = matches!(
+        action,
+        DeviceAction::RemovePath { .. }
+            | DeviceAction::RemoveMap { .. }
+            | DeviceAction::RemoveRedirect { .. }
+            | DeviceAction::RemoveKstat { .. }
+    ) && matches!(&qualification, Err(reason) if reason == "PROC_EXTENSION_REQUIRED");
+    let (eligibility, reason) = if removal_needs_reboot {
         ("pending_reboot", "ONLINE_REMOVE_UNAVAILABLE".to_owned())
     } else if matches!(action, DeviceAction::ResetCmdline) {
         (
@@ -325,7 +311,16 @@ fn push_operation(
             "EXPLICIT_RESET_REQUIRES_REBOOT".to_owned(),
         )
     } else {
-        match capability(provider, &action, marker) {
+        match qualification {
+            Ok(())
+                if matches!(action, DeviceAction::ToggleAvcSpoof(_))
+                    && !provider
+                        .proc_nodes
+                        .iter()
+                        .any(|node| node == "susfs_avc_spoof") =>
+            {
+                ("eligible", "AVC_ABI_UNCONFIRMED".to_owned())
+            }
             Ok(()) => ("eligible", "CAPABILITY_VERIFIED".to_owned()),
             Err(reason) => ("blocked", reason),
         }
@@ -343,7 +338,7 @@ fn push_operation(
             eligibility: eligibility.to_owned(),
             reason,
             effect_probe: effect_probe.to_owned(),
-            recovery: if builtin_remove {
+            recovery: if removal_needs_reboot {
                 "reboot-to-restore".to_owned()
             } else {
                 recovery.to_owned()
@@ -627,7 +622,10 @@ fn rule_changes(
                     _ => "UID_OPEN",
                 }
                 .to_owned(),
-                recovery: if provider.implementation == "builtin" {
+                recovery: if recovery == "proc-remove"
+                    && rule_action(group, rule, true)
+                        .is_some_and(|remove| capability(provider, &remove, marker).is_err())
+                {
                     "reboot-to-restore".to_owned()
                 } else {
                     recovery.to_owned()
@@ -931,6 +929,12 @@ fn apply_inner(
             item.reason = "PLAN_ITEM_MISMATCH".to_owned();
             continue;
         };
+        if operation.item.eligibility != "eligible" {
+            item.eligibility.clone_from(&operation.item.eligibility);
+            item.status.clone_from(&operation.item.eligibility);
+            item.reason.clone_from(&operation.item.reason);
+            continue;
+        }
         let Some(action) = &operation.action else {
             item.status = "failed".to_owned();
             item.reason = "PLAN_ACTION_MISSING".to_owned();
@@ -1285,6 +1289,11 @@ fn select_boot_action(
     stage: &str,
     pre: Option<&OperationPlan>,
 ) -> bool {
+    if operation.item.eligibility == "blocked" {
+        let kstat = operation.item.category == "kstats";
+        operation.action = None;
+        return kstat == matches!(stage, "pre-mount" | "late-pre-mount" | "post-mount");
+    }
     if stage == "late-pre-mount" {
         if !matches!(operation.action, Some(DeviceAction::AddKstat { .. })) {
             return false;
@@ -1405,7 +1414,6 @@ mod tests {
         provider
             .features
             .push("CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER".to_owned());
-        provider.redirect_uid_schemes = vec![0, 1, 2];
         provider
     }
 
@@ -1442,14 +1450,18 @@ mod tests {
     }
 
     #[test]
-    fn priority_filter_is_blocked_for_lkm() {
+    fn priority_filter_requires_the_reported_feature() {
         let before = r#"{"format":"susfs-studio","schema":2,"settings":{},"rules":{"paths":[],"maps":[],"kstats":[],"redirects":[]}}"#;
         let after = r#"{"format":"susfs-studio","schema":2,"settings":{"priorityUidFilter":[]},"rules":{"paths":[],"maps":[],"kstats":[],"redirects":[]}}"#;
         let mut lkm = provider(&[]);
+        assert_eq!(
+            runtime_operations(before, after, &lkm)[0].item.reason,
+            "CAPABILITY_UNREPORTED"
+        );
         lkm.features
             .push("CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER".to_owned());
         let operations = runtime_operations(before, after, &lkm);
-        assert_eq!(operations[0].item.reason, "ABI_NOT_AUDITED");
+        assert_eq!(operations[0].item.eligibility, "eligible");
     }
 
     #[test]
@@ -1506,7 +1518,7 @@ mod tests {
         let after = r#"{"format":"susfs-studio","schema":2,"rules":{"paths":[],"maps":[],"kstats":[],"redirects":[]}}"#;
         let operations = runtime_operations(before, after, &provider(&[]));
         assert_eq!(operations[0].item.intent, "remove");
-        assert_eq!(operations[0].item.reason, "PROC_EXTENSION_REQUIRED");
+        assert_eq!(operations[0].item.reason, "ONLINE_REMOVE_UNAVAILABLE");
     }
 
     #[test]
@@ -1520,10 +1532,10 @@ mod tests {
     }
 
     #[test]
-    fn builtin_avc_and_full_clone_use_their_supercalls() {
+    fn avc_can_be_attempted_but_full_clone_requires_proc() {
         let provider = builtin();
         assert!(capability(&provider, &DeviceAction::ToggleAvcSpoof(true), "").is_ok());
-        assert!(
+        assert_eq!(
             capability(
                 &provider,
                 &DeviceAction::UpdateKstat {
@@ -1531,8 +1543,8 @@ mod tests {
                     full_clone: true,
                 },
                 "CONFIG_KSU_SUSFS_SUS_KSTAT",
-            )
-            .is_ok()
+            ),
+            Err("PROC_EXTENSION_REQUIRED".to_owned())
         );
     }
 
@@ -1545,7 +1557,7 @@ mod tests {
                 &DeviceAction::AddRedirect {
                     path: "/system/a".to_owned(),
                     destination: "/system/b".to_owned(),
-                    uid_scheme: 3,
+                    uid_scheme: 5,
                 },
                 "CONFIG_KSU_SUSFS_OPEN_REDIRECT",
             ),

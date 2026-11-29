@@ -302,6 +302,26 @@ fn text_action<const N: usize>(command: u32, value: &str) -> Result<DeviceOutcom
     Ok(call(command, &mut payload))
 }
 
+fn open_proc_control(node: &str) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(format!("/proc/{node}"))?;
+    let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    if unsafe { libc::fstatfs(file.as_raw_fd(), info.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if i128::from(unsafe { info.assume_init().f_type }) != i128::from(libc::PROC_SUPER_MAGIC)
+        || !file.metadata()?.is_file()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a proc control",
+        ));
+    }
+    Ok(file)
+}
+
 fn proc_write(node: &str, command: &str) -> DeviceOutcome {
     if command.len() > 8192
         || command
@@ -310,16 +330,14 @@ fn proc_write(node: &str, command: &str) -> DeviceOutcome {
     {
         return outcome("failed", "INVALID_FIELD");
     }
-    let path = format!("/proc/{node}");
     let result = (|| -> io::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(path)?;
+        let mut file = open_proc_control(node)?;
         let mut bytes = Vec::with_capacity(command.len() + 1);
         bytes.extend_from_slice(command.as_bytes());
         bytes.push(b'\n');
-        file.write_all(&bytes)?;
+        if file.write(&bytes)? != bytes.len() {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
         Ok(())
     })();
     match result {
@@ -359,7 +377,7 @@ fn kstat_flags(fields: &StaticKstat) -> i32 {
         })
 }
 
-fn metadata_kstat(path: &str, full_clone: bool, update: bool) -> Result<Kstat, DeviceOutcome> {
+fn metadata_kstat(path: &str) -> Result<Kstat, DeviceOutcome> {
     let metadata = fs::metadata(path).map_err(|_| outcome("failed", "TARGET_UNAVAILABLE"))?;
     let target_ino = metadata.ino() as libc::c_ulong;
     Ok(Kstat {
@@ -377,7 +395,7 @@ fn metadata_kstat(path: &str, full_clone: bool, update: bool) -> Result<Kstat, D
         ctime_nanoseconds: metadata.ctime_nsec() as libc::c_ulong,
         blocks: metadata.blocks().try_into().unwrap_or(i64::MAX),
         block_size: metadata.blksize() as libc::c_long,
-        flags: if update && full_clone { 0x0fff } else { 0x0ff3 },
+        flags: 0x0ff3,
         ..Kstat::empty()
     })
 }
@@ -456,6 +474,12 @@ pub fn execute(action: &DeviceAction, provider: &ProviderSnapshot) -> DeviceOutc
             destination,
             uid_scheme,
         } => {
+            if !provider
+                .redirect_uid_schemes
+                .contains(&u32::from(*uid_scheme))
+            {
+                return outcome("failed", "UID_SCHEME_UNSUPPORTED");
+            }
             let mut payload = Redirect {
                 target: match bytes(path) {
                     Ok(value) => value,
@@ -473,23 +497,23 @@ pub fn execute(action: &DeviceAction, provider: &ProviderSnapshot) -> DeviceOutc
         DeviceAction::RemoveRedirect { path } => {
             proc_write("susfs_open_redirect", &format!("del {path}"))
         }
-        DeviceAction::AddKstat { path, full_clone } => {
-            match metadata_kstat(path, *full_clone, false) {
-                Ok(mut payload) => call(ADD_KSTAT, &mut payload),
-                Err(error) => error,
-            }
+        DeviceAction::AddKstat {
+            full_clone: true, ..
+        } if !provider.proc_nodes.iter().any(|node| node == "susfs_kstat") => {
+            outcome("failed", "PROC_EXTENSION_REQUIRED")
         }
+        DeviceAction::AddKstat { path, .. } => match metadata_kstat(path) {
+            Ok(mut payload) => call(ADD_KSTAT, &mut payload),
+            Err(error) => error,
+        },
         DeviceAction::UpdateKstat { path, full_clone } => {
-            if provider.implementation == "lkm"
-                && *full_clone
-                && provider.proc_nodes.iter().any(|node| node == "susfs_kstat")
-            {
+            if *full_clone {
                 proc_write(
                     "susfs_kstat",
                     &format!("update_sus_kstat_full_clone {path}"),
                 )
             } else {
-                match metadata_kstat(path, *full_clone, true) {
+                match metadata_kstat(path) {
                     Ok(mut payload) => call(UPDATE_KSTAT, &mut payload),
                     Err(error) => error,
                 }
@@ -501,12 +525,15 @@ pub fn execute(action: &DeviceAction, provider: &ProviderSnapshot) -> DeviceOutc
         }
         DeviceAction::ToggleHideMounts(enabled) => toggle(HIDE_MOUNTS, *enabled),
         DeviceAction::ToggleLogging(enabled) => toggle(LOGGING, *enabled),
-        DeviceAction::ToggleAvcSpoof(enabled) if provider.implementation == "builtin" => {
-            toggle(AVC_SPOOF, *enabled)
-        }
-        DeviceAction::ToggleAvcSpoof(enabled) => {
+        DeviceAction::ToggleAvcSpoof(enabled)
+            if provider
+                .proc_nodes
+                .iter()
+                .any(|node| node == "susfs_avc_spoof") =>
+        {
             proc_write("susfs_avc_spoof", if *enabled { "1" } else { "0" })
         }
+        DeviceAction::ToggleAvcSpoof(enabled) => toggle(AVC_SPOOF, *enabled),
         DeviceAction::SetUname { release, version } => {
             let mut payload = Uname {
                 release: match bytes(release) {
@@ -533,19 +560,14 @@ pub fn execute(action: &DeviceAction, provider: &ProviderSnapshot) -> DeviceOutc
             Ok(value) => value,
             Err(error) => error,
         },
-        DeviceAction::ResetCmdline => {
-            if provider.implementation != "builtin" {
-                return outcome("pending_reboot", "EXPLICIT_RESET_REQUIRES_REBOOT");
-            }
-            let mut payload = Text::<8192> {
-                text: [0; 8192],
-                error: 126,
-            };
-            call(SET_CMDLINE, &mut payload)
-        }
+        DeviceAction::ResetCmdline => outcome("pending_reboot", "EXPLICIT_RESET_REQUIRES_REBOOT"),
         DeviceAction::SetPriorityUidFilter(packages) => {
-            if provider.implementation != "builtin" {
-                return outcome("failed", "PROVIDER_NOT_AUTHORIZED");
+            if !provider
+                .features
+                .iter()
+                .any(|feature| feature == "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER")
+            {
+                return outcome("failed", "CAPABILITY_UNREPORTED");
             }
             let value = priority_string(packages);
             let mut payload = Box::new(Text::<65535> {
@@ -1147,9 +1169,12 @@ pub fn verify(action: &DeviceAction, provider: &ProviderSnapshot) -> EffectEvide
             }
         }
         DeviceAction::ToggleAvcSpoof(enabled) => {
-            if provider.implementation == "builtin" {
-                let accepted = toggle(AVC_SPOOF, *enabled).status == "applied";
-                let state = accepted
+            if !provider
+                .proc_nodes
+                .iter()
+                .any(|node| node == "susfs_avc_spoof")
+            {
+                let state = (provider.implementation == "builtin")
                     .then(|| kernel_feature(KSU_FEATURE_AVC_SPOOF))
                     .flatten();
                 observed(
@@ -1270,13 +1295,7 @@ pub fn probe_proc_nodes() -> Vec<String> {
         "susfs_hide_mounts",
     ]
     .into_iter()
-    .filter(|node| {
-        OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(format!("/proc/{node}"))
-            .is_ok()
-    })
+    .filter(|node| open_proc_control(node).is_ok())
     .map(str::to_owned)
     .collect()
 }
