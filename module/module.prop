@@ -1,7 +1,7 @@
 id=susfs_studio
 name=SUSFS Studio
-version=1.1.0
-versionCode=10100
+version=1.2.0
+versionCode=10200
 author=LyraVoid and matsuzaka-yuki
 description=Independent SUSFS diagnostics and configuration manager for KSU
 updateJson=https://raw.githubusercontent.com/LyraVoid/SUSFS-Studio/main/update.json

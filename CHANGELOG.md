@@ -3,6 +3,12 @@
 All notable changes to SUSFS Studio are documented here. The project follows
 semantic versioning for released module versions.
 
+## [1.2.0] - 2026-11-30
+
+- Restore dynamic kstat full clone on the built-in SUSFS ABI, including rules
+  already saved in Studio archives. LKM full clone continues to use the dedicated
+  writable proc control.
+
 ## [1.1.0] - 2026-11-29
 
 - Enable Priority UID filtering and the protected-app picker whenever the

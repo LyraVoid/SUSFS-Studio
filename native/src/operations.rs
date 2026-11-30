@@ -243,7 +243,7 @@ fn capability(
         }
         | DeviceAction::UpdateKstat {
             full_clone: true, ..
-        } if !proc("susfs_kstat") => {
+        } if !provider.has_kstat_clone_control() => {
             return Err("PROC_EXTENSION_REQUIRED".to_owned());
         }
         DeviceAction::AddRedirect { uid_scheme, .. }
@@ -1532,20 +1532,36 @@ mod tests {
     }
 
     #[test]
-    fn avc_can_be_attempted_but_full_clone_requires_proc() {
-        let provider = builtin();
-        assert!(capability(&provider, &DeviceAction::ToggleAvcSpoof(true), "").is_ok());
+    fn full_clone_uses_the_builtin_abi_or_the_lkm_proc_control() {
+        let action = DeviceAction::UpdateKstat {
+            path: "/data/k".to_owned(),
+            full_clone: true,
+        };
+        let marker = "CONFIG_KSU_SUSFS_SUS_KSTAT";
+        assert!(capability(&builtin(), &action, marker).is_ok());
+        assert!(capability(&provider(&["susfs_kstat"]), &action, marker).is_ok());
         assert_eq!(
-            capability(
-                &provider,
-                &DeviceAction::UpdateKstat {
-                    path: "/data/k".to_owned(),
-                    full_clone: true,
-                },
-                "CONFIG_KSU_SUSFS_SUS_KSTAT",
-            ),
+            capability(&provider(&[]), &action, marker),
             Err("PROC_EXTENSION_REQUIRED".to_owned())
         );
+    }
+
+    #[test]
+    fn saved_builtin_full_clone_can_capture_before_mount() {
+        let archive = r#"{"format":"susfs-studio","schema":2,"automatic":true,"rules":{"paths":[],"maps":[],"kstats":[{"id":"clone","path":"/data/test","mode":"fullClone"}],"redirects":[]}}"#;
+        let mut operations = runtime_operations("null", archive, &builtin());
+        assert_eq!(operations.len(), 1);
+        let operation = &mut operations[0];
+        assert_eq!(operation.item.eligibility, "pending_reboot");
+        assert!(select_boot_action(operation, "pre-mount", None));
+        assert_eq!(operation.item.eligibility, "eligible");
+        assert!(matches!(
+            operation.action,
+            Some(DeviceAction::AddKstat {
+                full_clone: true,
+                ..
+            })
+        ));
     }
 
     #[test]

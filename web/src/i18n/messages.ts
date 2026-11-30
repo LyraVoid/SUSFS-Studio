@@ -173,6 +173,8 @@ export const zh = {
   ruleMode: "kstat 模式",
   ruleNormal: "普通快照",
   ruleClone: "完整克隆",
+  ruleCloneAbiHint:
+    "内置 SUSFS 在挂载后重新绑定目标时会重新读取文件大小；LKM 需要可写的 kstat proc 控制接口。",
   ruleStatic: "静态字段",
   ruleStaticHint: "至少填写一项。仅接受范围内的十进制整数。",
   ruleStaticInvalid: "数值格式无效或超出此字段的范围。",
@@ -730,6 +732,8 @@ export const en = {
   ruleMode: "kstat mode",
   ruleNormal: "Normal snapshot",
   ruleClone: "Full clone",
+  ruleCloneAbiHint:
+    "Built-in SUSFS rereads the file size when retargeting after mount. LKM requires the writable kstat proc control.",
   ruleStatic: "Static fields",
   ruleStaticHint:
     "Enter at least one field. Use decimal integers within each field’s range.",

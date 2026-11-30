@@ -52,6 +52,23 @@ pub struct ProviderSnapshot {
     pub redirect_uid_schemes: Vec<u32>,
 }
 
+pub fn kstat_clone_flags_on_add(variant: &str, features: &[String]) -> bool {
+    matches!(variant, "GKI" | "NON-GKI")
+        && !features
+            .iter()
+            .any(|feature| feature == "SUSFS_LKM_MODULES")
+}
+
+impl ProviderSnapshot {
+    pub fn kstat_clone_flags_on_add(&self) -> bool {
+        kstat_clone_flags_on_add(&self.variant, &self.features)
+    }
+
+    pub fn has_kstat_clone_control(&self) -> bool {
+        self.kstat_clone_flags_on_add() || self.proc_nodes.iter().any(|node| node == "susfs_kstat")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum DeviceAction {
     AddPath {
@@ -377,7 +394,7 @@ fn kstat_flags(fields: &StaticKstat) -> i32 {
         })
 }
 
-fn metadata_kstat(path: &str) -> Result<Kstat, DeviceOutcome> {
+fn metadata_kstat(path: &str, clone_flags: bool) -> Result<Kstat, DeviceOutcome> {
     let metadata = fs::metadata(path).map_err(|_| outcome("failed", "TARGET_UNAVAILABLE"))?;
     let target_ino = metadata.ino() as libc::c_ulong;
     Ok(Kstat {
@@ -395,7 +412,7 @@ fn metadata_kstat(path: &str) -> Result<Kstat, DeviceOutcome> {
         ctime_nanoseconds: metadata.ctime_nsec() as libc::c_ulong,
         blocks: metadata.blocks().try_into().unwrap_or(i64::MAX),
         block_size: metadata.blksize() as libc::c_long,
-        flags: 0x0ff3,
+        flags: if clone_flags { 0x0fff } else { 0x0ff3 },
         ..Kstat::empty()
     })
 }
@@ -499,21 +516,21 @@ pub fn execute(action: &DeviceAction, provider: &ProviderSnapshot) -> DeviceOutc
         }
         DeviceAction::AddKstat {
             full_clone: true, ..
-        } if !provider.proc_nodes.iter().any(|node| node == "susfs_kstat") => {
-            outcome("failed", "PROC_EXTENSION_REQUIRED")
+        } if !provider.has_kstat_clone_control() => outcome("failed", "PROC_EXTENSION_REQUIRED"),
+        DeviceAction::AddKstat { path, full_clone } => {
+            match metadata_kstat(path, *full_clone && provider.kstat_clone_flags_on_add()) {
+                Ok(mut payload) => call(ADD_KSTAT, &mut payload),
+                Err(error) => error,
+            }
         }
-        DeviceAction::AddKstat { path, .. } => match metadata_kstat(path) {
-            Ok(mut payload) => call(ADD_KSTAT, &mut payload),
-            Err(error) => error,
-        },
         DeviceAction::UpdateKstat { path, full_clone } => {
-            if *full_clone {
+            if *full_clone && !provider.kstat_clone_flags_on_add() {
                 proc_write(
                     "susfs_kstat",
                     &format!("update_sus_kstat_full_clone {path}"),
                 )
             } else {
-                match metadata_kstat(path) {
+                match metadata_kstat(path, false) {
                     Ok(mut payload) => call(UPDATE_KSTAT, &mut payload),
                     Err(error) => error,
                 }
@@ -1332,6 +1349,14 @@ pub fn effect_probe_stat(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_kstat_clone_mask_is_sent_with_the_add_payload() {
+        let path = std::env::current_exe().unwrap();
+        let path = path.to_str().unwrap();
+        assert_eq!(metadata_kstat(path, false).unwrap().flags, 0x0ff3);
+        assert_eq!(metadata_kstat(path, true).unwrap().flags, 0x0fff);
+    }
 
     #[test]
     fn static_flags_are_field_specific() {

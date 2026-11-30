@@ -20,9 +20,11 @@ Boot facts use `studio-boot-facts/1`. The current slot is identified from `ro.bo
 
 The native status control advertises `archiveImport`, `providerWrite`, `effectVerification`, and `adapter`. Write and effect authorization are true only after a recognized Provider snapshot and confirmed protocol-1 adapter. They do not replace per-item capability, ABI, proc-node, stage, and UID checks.
 
-The shared Redirect ABI accepts UID schemes 0–4. Dynamic kstat full clone requires
-a writable `susfs_kstat` proc control; an ordinary update does not preserve the
-full snapshot. AVC without a writable proc control is reported as unknown. An
+The shared Redirect ABI accepts UID schemes 0–4. On built-in SUSFS, dynamic
+kstat full clone sets the field mask when adding the pre-mount rule. Retargeting
+preserves the mask and recorded link count, but refreshes size from the target
+inode. LKM full clone requires the dedicated writable `susfs_kstat` proc control.
+AVC without a writable proc control is reported as unknown. An
 explicit apply can attempt its supercall and report the kernel's response.
 
 ## Archive commands

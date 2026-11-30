@@ -195,7 +195,12 @@ fn refine_provider(provider: &mut Provider, proc_nodes: Vec<String>) {
         provider.redirect_uid_schemes = vec![0, 1, 2, 3, 4];
     }
     for (key, available) in [
-        ("fullClone", kstat && proc("susfs_kstat")),
+        (
+            "fullClone",
+            kstat
+                && (proc("susfs_kstat")
+                    || device::kstat_clone_flags_on_add(&provider.variant, &provider.features)),
+        ),
         ("staticKstat", kstat),
         ("hiddenModules", proc("susfs_hide_modules")),
         ("mountPrefixes", proc("susfs_hide_mounts")),
@@ -1086,7 +1091,7 @@ mod tests {
         assert!(!provider.audited);
         refine_provider(&mut provider, Vec::new());
         assert_eq!(provider.capabilities["avcSpoof"], "unknown");
-        assert_eq!(provider.capabilities["fullClone"], "unavailable");
+        assert_eq!(provider.capabilities["fullClone"], "available");
         assert_eq!(provider.capabilities["staticKstat"], "available");
         assert_eq!(provider.capabilities["priorityUidFilter"], "available");
         assert_eq!(provider.redirect_uid_schemes, vec![0, 1, 2, 3, 4]);

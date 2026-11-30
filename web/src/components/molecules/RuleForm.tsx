@@ -151,14 +151,17 @@ export function RuleForm({
           </>
         )}
         {group === "kstats" && !isStatic && (
-          <DialogSwitch
-            label={t("ruleClone")}
-            checked={field("mode") === "fullClone"}
-            disabled={readOnly}
-            onChange={(checked) =>
-              change("mode", checked ? "fullClone" : "normal")
-            }
-          />
+          <>
+            <DialogSwitch
+              label={t("ruleClone")}
+              checked={field("mode") === "fullClone"}
+              disabled={readOnly}
+              onChange={(checked) =>
+                change("mode", checked ? "fullClone" : "normal")
+              }
+            />
+            {field("mode") === "fullClone" && <p>{t("ruleCloneAbiHint")}</p>}
+          </>
         )}
         {isStatic && (
           <>
